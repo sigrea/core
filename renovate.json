@@ -1,0 +1,23 @@
+{
+	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
+	"extends": ["config:recommended", "group:vitePlus"],
+	"automerge": false,
+	"major": {
+		"dependencyDashboardApproval": true
+	},
+	"packageRules": [
+		{
+			"extends": ["packages:vitePlus"],
+			"dependencyDashboardApproval": true
+		},
+		{
+			"matchManagers": ["npm"],
+			"matchDepTypes": ["peerDependencies", "engines"],
+			"enabled": false
+		},
+		{
+			"matchPackageNames": ["@types/node"],
+			"allowedVersions": "^24.0.0"
+		}
+	]
+}
