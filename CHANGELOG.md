@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.7.3
+
+[compare changes](https://github.com/sigrea/core/compare/v0.7.2...v0.7.3)
+
+### 🩹 Fixes
+
+- Resolve CommonJS types when requiring `@sigrea/core` from TypeScript with `module: node16`.
+
+### ❤️ Contributors
+
+- Aose ([@aose-yuu](https://github.com/aose-yuu))
+
 ## v0.7.2
 
 [compare changes](https://github.com/sigrea/core/compare/v0.7.1...v0.7.2)
