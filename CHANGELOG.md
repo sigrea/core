@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.7.4
+
+[compare changes](https://github.com/sigrea/core/compare/v0.7.3...v0.7.4)
+
+### 🩹 Fixes
+
+- Finish unmounting the molecule tree and detach stopped watchers when cleanup throws ([#70](https://github.com/sigrea/core/pull/70)).
+- Stop watchers whose initial run throws. If cleanup also throws, report both errors ([#72](https://github.com/sigrea/core/pull/72)).
+
+### ❤️ Contributors
+
+- Aose ([@aose-yuu](https://github.com/aose-yuu))
+
 ## v0.7.3
 
 [compare changes](https://github.com/sigrea/core/compare/v0.7.2...v0.7.3)
