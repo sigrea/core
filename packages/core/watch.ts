@@ -1010,7 +1010,19 @@ function watchImmediate(
 	if (initiallyPaused) {
 		watcher.pause();
 	}
-	watcher.initialize(normalizedOptions.immediate);
+	try {
+		watcher.initialize(normalizedOptions.immediate);
+	} catch (error) {
+		try {
+			watcher.stop();
+		} catch (cleanupError) {
+			throw new AggregateError(
+				[error, cleanupError],
+				"Watch initialization and cleanup failed.",
+			);
+		}
+		throw error;
+	}
 
 	return handle;
 }

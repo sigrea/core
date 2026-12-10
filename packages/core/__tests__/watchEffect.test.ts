@@ -8,6 +8,40 @@ import { signal } from "../signal";
 import { watchEffect } from "../watchEffect";
 
 describe("watchEffect", () => {
+	it("cleans up a failed initial run and reports both errors", () => {
+		const count = signal(0);
+		const scope = createScope();
+		const error = new Error("effect failed");
+		const cleanupError = new Error("cleanup failed");
+		const values: number[] = [];
+		let cleanups = 0;
+
+		expect(() =>
+			runWithScope(scope, () =>
+				watchEffect(
+					(onCleanup) => {
+						const value = count.value;
+						values.push(value);
+						if (value === 0) {
+							onCleanup(() => {
+								cleanups += 1;
+								throw cleanupError;
+							});
+							throw error;
+						}
+					},
+					{ flush: "sync" },
+				),
+			),
+		).toThrow(expect.objectContaining({ errors: [error, cleanupError] }));
+
+		count.value = 1;
+		expect(values).toEqual([0]);
+		expect(cleanups).toBe(1);
+		disposeScope(scope);
+		expect(cleanups).toBe(1);
+	});
+
 	it("runs effect reactively until stopped", async () => {
 		const count = signal(0);
 		let runs = 0;
