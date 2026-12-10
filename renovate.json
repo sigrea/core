@@ -7,6 +7,10 @@
 	},
 	"packageRules": [
 		{
+			"matchDatasources": ["npm"],
+			"minimumReleaseAge": "1 day"
+		},
+		{
 			"extends": ["packages:vitePlus"],
 			"dependencyDashboardApproval": true
 		},
