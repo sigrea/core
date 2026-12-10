@@ -13,6 +13,31 @@ import { watch } from "../watch";
 const waitForMacroTask = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("watch", () => {
+	it("detaches when the initial source read throws", () => {
+		const count = signal(0);
+		const error = new Error("source failed");
+		const values: number[] = [];
+
+		expect(() =>
+			watch(
+				() => {
+					const value = count.value;
+					if (value === 0) {
+						throw error;
+					}
+					return value;
+				},
+				(value) => {
+					values.push(value);
+				},
+				{ flush: "sync" },
+			),
+		).toThrow(error);
+
+		count.value = 1;
+		expect(values).toEqual([]);
+	});
+
 	it("invokes callback when source changes", async () => {
 		const count = signal(0);
 		const seen: Array<[number | undefined, number | undefined]> = [];
