@@ -1,13 +1,11 @@
 catalog:
-  vitest: 5.0.5
-  vite-plus: 1.4.0
-  "@vitest/coverage-v8": 5.0.5
+  vitest: 5.1.2
+  vite-plus: 1.10.0
+  "@vitest/coverage-v8": 5.1.2
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
 overrides:
-  vite@*: npm:@voidzero-dev/vite-plus-core@1.4.0
-  vitest@*: 5.0.5
-peerDependencyRules:
-  allowAny:
-    - vite
+  vite@*: 'catalog:'
+  vitest@*: 'catalog:'
 runtimeOnFail: ignore
 pmOnFail: ignore
 allowBuilds:
