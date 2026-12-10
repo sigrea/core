@@ -15,6 +15,7 @@ import {
 	updateMoleculeProps,
 } from "../internals";
 import { onMount } from "../lifecycle/onMount";
+import { onUnmount } from "../lifecycle/onUnmount";
 import { molecule } from "../molecule";
 import { disposeTrackedMolecules, trackMolecule } from "../testing";
 
@@ -682,6 +683,88 @@ describe("molecule", () => {
 			"child-unmount",
 			"parent-unmount",
 		]);
+	});
+
+	it("cleans up the parent and remaining children when a child unmount throws", () => {
+		const source = signal(0);
+		const events: string[] = [];
+		const error = new Error("child cleanup failed");
+		const FailingChild = molecule(() => {
+			onUnmount(() => {
+				events.push("first child");
+				throw error;
+			});
+			return {};
+		});
+		const OtherChild = molecule(() => {
+			watchEffect(
+				() => {
+					events.push(`child effect ${source.value}`);
+				},
+				{ flush: "sync" },
+			);
+			onUnmount(() => {
+				events.push("second child");
+			});
+			return {};
+		});
+		const Parent = molecule(() => {
+			get(FailingChild);
+			get(OtherChild);
+			onUnmount(() => {
+				events.push("parent");
+			});
+			return {};
+		});
+
+		const parent = Parent();
+		trackMolecule(parent);
+		mountMolecule(parent);
+		expect(events).toEqual(["child effect 0"]);
+
+		try {
+			expect(() => unmountMolecule(parent)).toThrow(
+				expect.objectContaining({ errors: [error] }),
+			);
+			source.value = 1;
+			expect(events).toEqual([
+				"child effect 0",
+				"first child",
+				"second child",
+				"parent",
+			]);
+		} finally {
+			unmountMolecule(parent);
+		}
+	});
+
+	it("can mount again after a child remounts the parent during unmount", () => {
+		const mounted = vi.fn();
+		let shouldRemount = true;
+		const Child = molecule(() => {
+			onUnmount(() => {
+				if (shouldRemount) {
+					shouldRemount = false;
+					unmountMolecule(parent);
+					mountMolecule(parent);
+				}
+			});
+			return {};
+		});
+		const Parent = molecule(() => {
+			get(Child);
+			onMount(mounted);
+			return {};
+		});
+		const parent = Parent();
+		trackMolecule(parent);
+
+		mountMolecule(parent);
+		unmountMolecule(parent);
+		expect(mounted).toHaveBeenCalledTimes(2);
+
+		mountMolecule(parent);
+		expect(mounted).toHaveBeenCalledTimes(3);
 	});
 
 	it("passes props to child molecule instances via get", () => {
