@@ -30,6 +30,33 @@ describe("watchEffect", () => {
 		expect(runs).toBe(2);
 	});
 
+	it("detaches from its dependencies when cleanup throws during stop", () => {
+		const state = deepSignal({ count: 0 });
+		const triggers: number[] = [];
+		const error = new Error("cleanup failed");
+		const handle = watchEffect(
+			(onCleanup) => {
+				if (state.count === 1) {
+					onCleanup(() => {
+						throw error;
+					});
+				}
+			},
+			{
+				flush: "sync",
+				onTrigger: () => {
+					triggers.push(state.count);
+				},
+			},
+		);
+
+		state.count = 1;
+		expect(triggers).toEqual([1]);
+		expect(() => handle.stop()).toThrow(error);
+		state.count = 2;
+		expect(triggers).toEqual([1]);
+	});
+
 	it("tears down automatically when enclosing scope is disposed", async () => {
 		const count = signal(0);
 		let runs = 0;

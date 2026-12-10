@@ -169,12 +169,37 @@ function unmountMoleculeInstance(metadata: MoleculeMetadata): void {
 		return;
 	}
 
+	const errors: unknown[] = [];
 	for (const child of metadata.children) {
-		unmountMoleculeInstance(child);
+		try {
+			unmountMoleculeInstance(child);
+		} catch (error) {
+			errors.push(error);
+		}
 	}
 
 	const mountScope = metadata.mountScope;
-	disposeScope(mountScope);
+	if (mountScope !== undefined) {
+		try {
+			disposeScope(mountScope);
+		} catch (error) {
+			errors.push(error);
+		}
+	}
+
+	if (errors.length === 1) {
+		throw errors[0];
+	}
+	if (errors.length > 1) {
+		const cleanupErrors: unknown[] = [];
+		for (const error of errors) {
+			collectErrors(error, cleanupErrors);
+		}
+		throw new AggregateError(
+			cleanupErrors,
+			"Failed to unmount molecule instance.",
+		);
+	}
 }
 
 export function mountMolecule<T extends object>(

@@ -465,8 +465,11 @@ class Watcher {
 		this.currentOnCleanup = NOOP_ON_CLEANUP;
 		this.detachFromScope?.();
 		this.detachFromScope = undefined;
-		this.runCleanup();
-		this.effect.stop();
+		try {
+			this.runCleanup();
+		} finally {
+			this.effect.stop();
+		}
 	}
 
 	private schedule(immediateFirstRun?: boolean): void {
