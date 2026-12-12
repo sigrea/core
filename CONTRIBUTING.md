@@ -21,22 +21,21 @@ The pre-commit hook checks and fixes staged files. Run `vp run cicheck` before
 opening a PR.
 
 Use a Conventional Commit title, such as `fix: stop a watcher after disposal`.
-The title becomes the squash commit message and is used to generate the changelog.
+The title becomes the squash commit message.
 Mention any breaking changes, manual checks, or known issues in the PR description.
 
 ## Releasing
 
-Releases use stable `x.y.z` versions. Start on a clean `main` matching `origin/main`:
+Start on a clean `main` matching `origin/main`. Write the Markdown release notes
+outside the checkout and omit the version heading.
 
 ```sh
-vp run notes
-SIGREA_RELEASE_VERSION=x.y.z vp run release_version
+SIGREA_RELEASE_VERSION=x.y.z vp run release_version /path/to/notes.md
 vp run push_release
 ```
 
-`notes` previews the changelog. `release_version` runs the checks, updates the
-version and CHANGELOG, then creates a commit and an annotated tag. The version
-must be newer than the current version, and the tag must not already exist.
+`release_version` checks the checkout, adds the notes under the new version in
+`CHANGELOG.md`, bumps the version, and creates a local commit and annotated tag.
 
 `push_release` asks before pushing main and the release tag together. If either
 update fails, neither is pushed. It does not push other local tags.
@@ -44,8 +43,9 @@ update fails, neither is pushed. It does not push other local tags.
 The tag workflow publishes to npm using OIDC, then creates the GitHub Release
 from CHANGELOG with `gh`. Reruns leave existing release notes alone.
 
-If preparation fails, check `git status` and `git log` before retrying. It may have
-already changed the version or created a commit.
+If the commit fails, inspect the staged files, fix the error, and commit the
+release with `git commit -m "chore(release): vx.y.z"`. If the tag is still missing,
+rerun `release_version` with the same version and notes.
 
 ## Failed releases
 

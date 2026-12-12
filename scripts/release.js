@@ -14,7 +14,8 @@ import semver from "semver";
 
 const run = (command, args, options = {}) =>
 	execFileSync(command, args, { stdio: "inherit", ...options });
-const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+const gitOutput = (...args) => execFileSync("git", args, { encoding: "utf8" });
+const git = (...args) => gitOutput(...args).trim();
 const readPackage = () => JSON.parse(readFileSync("package.json", "utf8"));
 
 function stableVersion(version) {
@@ -47,34 +48,119 @@ function releaseNotes(version) {
 	return release.body;
 }
 
-function prepareRelease(version = process.env.SIGREA_RELEASE_VERSION) {
-	cleanMain();
-	stableVersion(version);
-	if (!semver.gt(version, readPackage().version)) {
+function releaseFiles(base, version, notes) {
+	const manifest = gitOutput("show", base + ":package.json");
+	const pkg = JSON.parse(manifest);
+	if (!semver.gt(version, pkg.version)) {
 		throw new Error(
-			"The release version must be greater than the current version.",
+			"The release version must exceed the version on origin/main.",
 		);
 	}
-	run("git", ["fetch", "origin", "main", "--tags"]);
-	if (git("rev-parse", "HEAD") !== git("rev-parse", "origin/main")) {
-		throw new Error("main must match origin/main before preparing a release.");
+	const oldVersion = `\n\t"version": "${pkg.version}",\n`;
+	const bumped = manifest.replace(oldVersion, `\n\t"version": "${version}",\n`);
+	if (JSON.parse(bumped).version !== version) {
+		throw new Error("Could not update the top-level version in package.json.");
 	}
-	const tag = `v${version}`;
+	const changelog = gitOutput("show", base + ":CHANGELOG.md");
+	if (
+		parseChangelogMarkdown(changelog).releases.some(
+			(entry) => entry.version === version,
+		)
+	) {
+		throw new Error("The changelog already contains this version.");
+	}
+	const [heading] = /^# [^\n]+\n\n/.exec(changelog) ?? [];
+	if (!heading)
+		throw new Error("Expected a title at the start of CHANGELOG.md.");
+	return {
+		"CHANGELOG.md": `${heading}## v${version}\n\n${notes}\n\n${changelog.slice(heading.length)}`,
+		"package.json": bumped,
+	};
+}
+
+function isReleaseCommit(base, commit, message, files) {
+	const changes = git("diff", "--raw", "--no-renames", base, commit).split(
+		"\n",
+	);
+	return (
+		git("rev-list", "--parents", "-n1", commit) === commit + " " + base &&
+		git("show", "-s", "--format=%B", commit) === message &&
+		changes.every((change) =>
+			/^:(100(?:644|755)) \1 [\da-f]+ [\da-f]+ M\t/.test(change),
+		) &&
+		changes
+			.map((change) => change.split("\t")[1])
+			.sort()
+			.join("\n") === Object.keys(files).join("\n") &&
+		Object.entries(files).every(
+			([path, contents]) => gitOutput("show", commit + ":" + path) === contents,
+		)
+	);
+}
+
+function prepareRelease(
+	notesFile,
+	version = process.env.SIGREA_RELEASE_VERSION,
+) {
+	cleanMain();
+	stableVersion(version);
+	if (!notesFile)
+		throw new Error("Pass a Markdown file with the release notes.");
+	const notes = readFileSync(notesFile, "utf8").replaceAll("\r\n", "\n").trim();
+	const tag = "v" + version;
+	const sections = parseChangelogMarkdown(
+		"## " + tag + "\n\n" + notes,
+	).releases;
+	if (!notes || sections.length !== 1 || sections[0].body !== notes) {
+		throw new Error("Write nonempty release notes without a version heading.");
+	}
+	run("git", ["fetch", "origin", "main", "--tags"]);
 	if (git("tag", "--list", tag)) {
 		throw new Error(`${tag} already exists.`);
 	}
-	run("vp", ["run", "cicheck"]);
-	cleanMain();
-	run("vp", ["exec", "changelogen", "--bump", "-r", version]);
-	if (readPackage().version !== version) {
-		throw new Error("Changelogen did not update the package version.");
+	const base = git("rev-parse", "origin/main");
+	const message = "chore(release): " + tag;
+	const files = releaseFiles(base, version, notes);
+	let commit = git("rev-parse", "HEAD");
+	if (commit === base) {
+		run("vp", ["run", "cicheck"]);
+		cleanMain();
+		if (git("rev-parse", "HEAD") !== base) {
+			throw new Error("HEAD changed while checking the release.");
+		}
+		for (const [path, contents] of Object.entries(files)) {
+			writeFileSync(path, contents);
+		}
+		run("git", ["add", "--", ...Object.keys(files)]);
+		try {
+			run("git", ["commit", "-m", message]);
+		} catch (error) {
+			throw new Error(
+				"Resolve the commit failure and inspect the staged release files before continuing.",
+				{ cause: error },
+			);
+		}
+		commit = git("rev-parse", "HEAD");
 	}
-	releaseNotes(version);
-	run("vp", ["fmt", "package.json"]);
-	run("git", ["add", "--", "package.json", "CHANGELOG.md"]);
-	run("git", ["commit", "-m", `chore(release): ${tag}`]);
 	cleanMain();
-	run("git", ["tag", "-a", tag, "-m", tag]);
+	if (!isReleaseCommit(base, commit, message, files)) {
+		throw new Error(
+			"main must match origin/main or contain only the expected release commit.",
+		);
+	}
+	if (git("rev-parse", "HEAD") !== commit) {
+		throw new Error("HEAD changed before tagging the release.");
+	}
+	try {
+		run("git", ["tag", "-a", tag, commit, "-m", tag]);
+	} catch (error) {
+		throw new Error(
+			"Release commit " +
+				commit +
+				" exists. Resolve the tag failure, then rerun with the same version and notes.",
+			{ cause: error },
+		);
+	}
 }
 
 async function pushRelease() {
@@ -202,7 +288,7 @@ function publishRelease() {
 try {
 	switch (process.argv[2]) {
 		case "prepare":
-			prepareRelease();
+			prepareRelease(process.argv[3]);
 			break;
 		case "push":
 			await pushRelease();

@@ -48,7 +48,6 @@
 		"smoke": "node --input-type=module -e \"const mod = await import('@sigrea/core'); for (const key of ['signal', 'computed', 'molecule', 'get', 'toSignal']) { if (typeof mod[key] !== 'function') throw new Error(key + ' export is missing'); }\" && node -e \"const mod = require('@sigrea/core'); for (const key of ['signal', 'computed', 'molecule', 'get', 'toSignal']) { if (typeof mod[key] !== 'function') throw new Error(key + ' export is missing'); }\"",
 		"cicheck": "vp check && vp test run && vp pack && vp run smoke",
 		"prepare": "vp config --no-agent",
-		"notes": "vp exec changelogen --no-output",
 		"release_version": "node scripts/release.js prepare",
 		"push_release": "node scripts/release.js push"
 	},
