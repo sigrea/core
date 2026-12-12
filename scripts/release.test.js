@@ -278,7 +278,12 @@ test("recovers from a tag failure without changing the release commit or notes",
 	expect(f.git("tag", "--list", "v1.0.1")).toBe("");
 	rmSync(tagLock);
 	writeFileSync(f.notes, "Different notes.\n");
-	expect(f.run("prepare").status).not.toBe(0);
+	const wrongNotes = f.run("prepare");
+	expect(wrongNotes.status).not.toBe(0);
+	expect(wrongNotes.stderr).toContain(
+		"its files differ from the expected release",
+	);
+	expect(wrongNotes.stderr).toContain("same version and notes");
 	expect(f.git("tag", "--list", "v1.0.1")).toBe("");
 	writeFileSync(f.notes, preparedNotes + "\n");
 	prepare(f);
@@ -300,24 +305,115 @@ test("does not tag a prepared commit after origin/main advances", () => {
 	f.git("commit", "--allow-empty", "-m", "docs: advance main");
 	f.git("push", "origin", "HEAD:main");
 	f.git("switch", "main");
-	expect(f.run("prepare").stderr).toContain("only the expected release commit");
+	expect(f.run("prepare").stderr).toContain(
+		"its only parent must be origin/main",
+	);
 	expect(f.git("rev-parse", "HEAD")).toBe(prepared);
 	expect(f.git("tag", "--list", "v1.0.1")).toBe("");
 });
 
 test.each([
-	"printf '\\nhook changed the notes\\n' >> CHANGELOG.md\ngit add CHANGELOG.md",
-	"git update-index --chmod=+x CHANGELOG.md",
-])("does not tag a release commit changed by a hook (%s)", (command) => {
+	{
+		name: "notes",
+		hook: "pre-commit",
+		command:
+			"printf '\\nhook changed the notes\\n' >> CHANGELOG.md\ngit add CHANGELOG.md",
+		reason: "its files differ from the expected release",
+	},
+	{
+		name: "file mode",
+		hook: "pre-commit",
+		command: "chmod +x CHANGELOG.md\ngit update-index --chmod=+x CHANGELOG.md",
+		reason: "its files differ from the expected release",
+	},
+	{
+		name: "commit message",
+		hook: "commit-msg",
+		command: "printf 'chore: rewritten by hook\\n' > \"$1\"",
+		reason: 'its message must be "chore(release): v1.0.1"',
+	},
+])(
+	"explains why tagging failed after a Git hook changed the $name",
+	({ hook, command, reason }) => {
+		const f = fixture();
+		const hooks = f.git("config", "core.hooksPath");
+		mkdirSync(hooks);
+		writeFileSync(join(hooks, hook), "#!/bin/sh\n" + command + "\n", {
+			mode: 0o755,
+		});
+
+		const first = f.run("prepare");
+		const commit = f.git("rev-parse", "HEAD");
+		expect(first.status).not.toBe(0);
+		expect(first.stderr).toContain(`Cannot tag ${commit} as v1.0.1`);
+		expect(first.stderr).toContain(reason);
+		expect(first.stderr).toContain("Recovering a release commit");
+		expect(f.git("tag", "--list", "v1.0.1")).toBe("");
+
+		const retry = f.run("prepare");
+		expect(retry.status).not.toBe(0);
+		expect(retry.stderr).toContain(reason);
+		expect(f.git("rev-parse", "HEAD")).toBe(commit);
+		expect(f.git("tag", "--list", "v1.0.1")).toBe("");
+	},
+);
+
+test("preserves the changed release commit while preparing a clean replacement", () => {
+	const f = fixture();
+	const hooks = f.git("config", "core.hooksPath");
+	const hook = join(hooks, "pre-commit");
+	const base = f.git("rev-parse", "HEAD");
+	mkdirSync(hooks);
+	writeFileSync(
+		hook,
+		"#!/bin/sh\nprintf '\\nhook changed the notes\\n' >> CHANGELOG.md\ngit add CHANGELOG.md\n",
+		{ mode: 0o755 },
+	);
+	expect(f.run("prepare").status).not.toBe(0);
+	const changed = f.git("rev-parse", "HEAD");
+	expect(f.git("status", "--short")).toBe("");
+	expect(f.git("rev-list", "--parents", "-n1", "HEAD")).toBe(
+		changed + " " + base,
+	);
+	expect(f.git("show", "HEAD:CHANGELOG.md")).toContain(
+		"hook changed the notes",
+	);
+
+	f.git("branch", "release-backup-v1.0.1", changed);
+	f.git("reset", "--keep", "origin/main");
+	writeFileSync(hook, "#!/bin/sh\ngit diff --cached --check\n");
+	prepare(f);
+	const replacement = f.git("rev-parse", "HEAD");
+	expect(replacement).not.toBe(changed);
+	expect(f.git("rev-parse", "release-backup-v1.0.1")).toBe(changed);
+	expect(f.git("rev-parse", "HEAD^")).toBe(base);
+	expect(f.git("show", "HEAD:CHANGELOG.md")).toContain(preparedNotes);
+	expect(f.git("show", "HEAD:CHANGELOG.md")).not.toContain(
+		"hook changed the notes",
+	);
+	expect(f.git("cat-file", "-t", "v1.0.1")).toBe("tag");
+	expect(f.git("rev-parse", "v1.0.1^{commit}")).toBe(replacement);
+	expect(f.git("ls-remote", "origin", "refs/tags/v1.0.1")).toBe("");
+});
+
+test("reports an unstaged hook edit separately from changes to the commit", () => {
 	const f = fixture();
 	const hooks = f.git("config", "core.hooksPath");
 	mkdirSync(hooks);
-	writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\n" + command + "\n", {
-		mode: 0o755,
-	});
-	expect(f.run("prepare").status).not.toBe(0);
+	writeFileSync(
+		join(hooks, "pre-commit"),
+		"#!/bin/sh\nprintf '\\nunstaged edit\\n' >> CHANGELOG.md\n",
+		{ mode: 0o755 },
+	);
+
+	const result = f.run("prepare");
+	expect(result.status).not.toBe(0);
+	expect(result.stderr).toContain("The release commit matches");
+	expect(f.git("show", "HEAD:CHANGELOG.md")).toContain(preparedNotes);
+	expect(f.git("diff", "HEAD", "--", "CHANGELOG.md")).toContain(
+		"+unstaged edit",
+	);
 	expect(f.git("tag", "--list", "v1.0.1")).toBe("");
-	expect(f.run("prepare").status).not.toBe(0);
 });
 
 test.each(["not-a-version", "v1.0.1", "1.0.0", "0.9.9", "1.0.1-beta.1", ""])(

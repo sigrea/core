@@ -29,12 +29,12 @@ function stableVersion(version) {
 	return version;
 }
 
-function cleanMain() {
+function cleanMain(dirtyMessage = "Git status must be clean.") {
 	if (git("branch", "--show-current") !== "main") {
 		throw new Error("Run this command on main.");
 	}
 	if (git("status", "--porcelain")) {
-		throw new Error("Git status must be clean.");
+		throw new Error(dirtyMessage);
 	}
 }
 
@@ -78,13 +78,24 @@ function releaseFiles(base, version, notes) {
 	};
 }
 
-function isReleaseCommit(base, commit, message, files) {
+function assertReleaseCommit(base, commit, tag, message, files) {
+	const error = `Cannot tag ${commit} as ${tag}`;
+	if (git("rev-list", "--parents", "-n1", commit) !== `${commit} ${base}`) {
+		throw new Error(`${error} because its only parent must be origin/main.`);
+	}
+
+	const recovery =
+		'Inspect it with git show and rerun with the same version and notes. See "Recovering a release commit" in CONTRIBUTING.md.';
+	if (git("show", "-s", "--format=%B", commit) !== message) {
+		throw new Error(
+			`${error} because its message must be "${message}". ${recovery}`,
+		);
+	}
+
 	const changes = git("diff", "--raw", "--no-renames", base, commit).split(
 		"\n",
 	);
-	return (
-		git("rev-list", "--parents", "-n1", commit) === commit + " " + base &&
-		git("show", "-s", "--format=%B", commit) === message &&
+	const filesMatch =
 		changes.every((change) =>
 			/^:(100(?:644|755)) \1 [\da-f]+ [\da-f]+ M\t/.test(change),
 		) &&
@@ -94,8 +105,12 @@ function isReleaseCommit(base, commit, message, files) {
 			.join("\n") === Object.keys(files).join("\n") &&
 		Object.entries(files).every(
 			([path, contents]) => gitOutput("show", commit + ":" + path) === contents,
-		)
-	);
+		);
+	if (!filesMatch) {
+		throw new Error(
+			`${error} because its files differ from the expected release. ${recovery}`,
+		);
+	}
 }
 
 function prepareRelease(
@@ -142,12 +157,10 @@ function prepareRelease(
 		}
 		commit = git("rev-parse", "HEAD");
 	}
-	cleanMain();
-	if (!isReleaseCommit(base, commit, message, files)) {
-		throw new Error(
-			"main must match origin/main or contain only the expected release commit.",
-		);
-	}
+	assertReleaseCommit(base, commit, tag, message, files);
+	cleanMain(
+		"The release commit matches, but the working tree changed before tagging. Review git status and rerun with the same version and notes once main is clean.",
+	);
 	if (git("rev-parse", "HEAD") !== commit) {
 		throw new Error("HEAD changed before tagging the release.");
 	}

@@ -47,6 +47,39 @@ If the commit fails, inspect the staged files, fix the error, and commit the
 release with `git commit -m "chore(release): vx.y.z"`. If the tag is still missing,
 rerun `release_version` with the same version and notes.
 
+### Recovering a release commit
+
+A Git hook can change the release commit's message or files. Release preparation
+will refuse to tag that commit. Use `git show` with the SHA in the error to verify
+that it is the release commit you just prepared. If the inputs changed, retry
+with the original version and notes.
+
+If the commit still differs, fetch the remote branches and tags before moving
+local `main`. Replace `vx.y.z` with the release tag in the commands below.
+
+```sh
+git fetch origin --tags
+git status --short --branch
+git rev-list --parents -n 1 HEAD
+git rev-parse origin/main
+git branch -r --contains HEAD
+git tag --list vx.y.z
+```
+
+Continue only on a clean `main` with that release commit at `HEAD` and
+`origin/main` as its only parent. The branch and tag lookups must be empty.
+If any check differs, preserve the local changes and reconcile them first.
+
+Fix the hook that changed the commit, then save the failed commit on a backup
+branch before moving local `main` back to `origin/main`.
+
+```sh
+git branch release-backup-vx.y.z HEAD && git reset --keep origin/main
+```
+
+Use a new backup name if that branch already exists. Once both commands succeed,
+run `release_version` again with the original version and notes.
+
 ## Failed releases
 
 Rerun a failed publish job on the same tag. If the version is already on npm, the
