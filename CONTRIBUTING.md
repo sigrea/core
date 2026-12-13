@@ -11,23 +11,23 @@ vp install --frozen-lockfile
 ```
 
 Run `vp run cicheck` for the same checks as CI. Pass a test file to
-`vp test run` to run it on its own. Use `vp hooks enable` to opt in to the
-pre-commit hook.
+`vp test run` to run it on its own.
 
 Use a Conventional Commit title, such as `fix: stop a watcher after disposal`.
 The title becomes the squash commit message.
 
 ## Releasing
 
-Open a PR that bumps `package.json` and adds a `## vX.Y.Z` section to
-`CHANGELOG.md`. Describe the changes users will notice.
+Open a PR that bumps `package.json` and adds a matching `## vX.Y.Z` section
+at the top of `CHANGELOG.md`. Describe the changes users will notice. Use `###`
+for headings within the release notes.
 
 After the PR merges and CI passes on its `main` commit, substitute the commit
 SHA and version below.
 
 ```sh
 git fetch origin main
-git tag -a vX.Y.Z SHA -m vX.Y.Z
+git tag vX.Y.Z SHA
 git push origin refs/tags/vX.Y.Z
 ```
 
