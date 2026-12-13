@@ -251,7 +251,17 @@ const system = createReactiveSystem({
 	notify(effect) {
 		queue.push(effect as Effect);
 	},
-	unwatched() {},
+	unwatched(node) {
+		if ("getter" in node && node.depsTail !== undefined) {
+			node.flags = ReactiveFlags.Mutable | ReactiveFlags.Dirty;
+			let dep: Link | undefined = node.depsTail;
+			while (dep !== undefined) {
+				const previous: Link | undefined = dep.prevDep;
+				unlink(dep, node);
+				dep = previous;
+			}
+		}
+	},
 });
 
 const link = system.link as (
@@ -352,11 +362,21 @@ export function batch<T>(fn: () => T): T {
 }
 
 function flush(): void {
-	while (queue.length > 0) {
-		const effect = queue.shift();
-		if (effect !== undefined) {
-			effect.scheduler();
+	try {
+		while (queue.length > 0) {
+			const effect = queue.shift();
+			if (effect !== undefined) {
+				effect.scheduler();
+			}
 		}
+	} catch (error) {
+		// Match alien-signals: abandon this flush when a synchronous effect throws.
+		// Allow discarded effects to be queued on their next dependency change.
+		for (const effect of queue) {
+			effect.flags |= ReactiveFlags.Watching | ReactiveFlags.Recursed;
+		}
+		queue.length = 0;
+		throw error;
 	}
 }
 

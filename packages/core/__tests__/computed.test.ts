@@ -16,6 +16,43 @@ describe("computed", () => {
 		expect(doubled.value).toBe(6);
 	});
 
+	it("releases nested computed dependencies after the last observer stops", () => {
+		const source = signal(1);
+		const inner = computed(() => ({ value: source.value }));
+		const outer = computed(() => ({ inner: inner.value }));
+		const observe = () =>
+			watchEffect(
+				() => {
+					expect(outer.value.inner.value).toBe(1);
+				},
+				{ flush: "sync" },
+			);
+		const stopFirst = observe();
+		const stopLast = observe();
+		const initial = outer.value;
+
+		stopFirst();
+		expect(outer.value).toBe(initial);
+
+		stopLast();
+		const afterStop = outer.value;
+		expect(afterStop.inner).not.toBe(initial.inner);
+		expect(outer.value).toBe(afterStop);
+
+		source.value = 2;
+		const values: number[] = [];
+		const stop = watchEffect(
+			() => {
+				values.push(outer.value.inner.value);
+			},
+			{ flush: "sync" },
+		);
+		source.value = 3;
+		stop();
+
+		expect(values).toEqual([2, 3]);
+	});
+
 	it("allows peek without tracking dependencies", async () => {
 		const count = signal(1);
 		const doubled = computed(() => count.value * 2);

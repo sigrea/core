@@ -129,19 +129,60 @@ describe("reactivity scope", () => {
 		}
 	});
 
-	it("propagates cleanup errors when handler requests it", () => {
+	it("propagates a single cleanup error after disposing the whole scope", () => {
 		const scope = createScope();
+		const child = createScope(scope);
 		const failure = new Error("boom");
+		const calls: string[] = [];
 
 		setScopeCleanupErrorHandler(() => ScopeCleanupErrorResponse.Propagate);
 
-		runWithScope(scope, () => {
-			onDispose(() => {
-				throw failure;
-			});
+		onDispose(() => {
+			calls.push("child");
+		}, child);
+		onDispose(() => {
+			calls.push("root");
+		}, scope);
+		onDispose(() => {
+			calls.push("failed cleanup");
+			throw failure;
+		}, scope);
+
+		let caught: unknown;
+		try {
+			disposeScope(scope);
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBe(failure);
+		expect(child.isDisposed).toBe(true);
+		expect(calls).toEqual(["failed cleanup", "root", "child"]);
+
+		disposeScope(scope);
+		expect(calls).toHaveLength(3);
+	});
+
+	it("aggregates all unsuppressed cleanup errors in execution order", () => {
+		const scope = createScope();
+		const first = new Error("first failure");
+		const propagated = new Error("propagated failure");
+		const suppressed = new Error("suppressed failure");
+		const last = new Error("last failure");
+
+		setScopeCleanupErrorHandler((error) => {
+			if (error === propagated) return ScopeCleanupErrorResponse.Propagate;
+			if (error === suppressed) return ScopeCleanupErrorResponse.Suppress;
 		});
 
-		expect(() => disposeScope(scope)).toThrow(failure);
+		for (const error of [last, suppressed, propagated, first]) {
+			onDispose(() => {
+				throw error;
+			}, scope);
+		}
+
+		expect(() => disposeScope(scope)).toThrow(
+			expect.objectContaining({ errors: [first, propagated, last] }),
+		);
 	});
 
 	it("allows handler to suppress cleanup errors", () => {

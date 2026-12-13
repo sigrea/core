@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { deepSignal } from "../deepSignal";
 import { nextTick } from "../nextTick";
+import { batch } from "../reactivity";
 import type { Cleanup } from "../scope";
 import { createScope, disposeScope, onDispose, runWithScope } from "../scope";
 import { signal } from "../signal";
@@ -40,6 +41,66 @@ describe("watchEffect", () => {
 		expect(cleanups).toBe(1);
 		disposeScope(scope);
 		expect(cleanups).toBe(1);
+	});
+
+	it("discards skipped sync jobs and notifies them on the next relevant update", () => {
+		const source = signal(0);
+		const batched = signal(0);
+		const unrelated = signal(0);
+		const failure = new Error("effect failed");
+		const calls: string[] = [];
+		const stopFirst = watchEffect(
+			() => {
+				const value = source.value;
+				calls.push(`first: ${value}`);
+				if (value === 1) throw failure;
+			},
+			{ flush: "sync" },
+		);
+		const stopSecond = watchEffect(
+			() => {
+				calls.push(`second: ${source.value}`);
+			},
+			{ flush: "sync" },
+		);
+		const stopBatched = watchEffect(
+			() => {
+				calls.push(`batched: ${batched.value}`);
+			},
+			{ flush: "sync" },
+		);
+		const stopUnrelated = watchEffect(
+			() => {
+				calls.push(`unrelated: ${unrelated.value}`);
+			},
+			{ flush: "sync" },
+		);
+
+		calls.length = 0;
+		try {
+			expect(() => {
+				batch(() => {
+					source.value = 1;
+					batched.value = 1;
+				});
+			}).toThrow(failure);
+			unrelated.value = 1;
+			source.value = 2;
+			batched.value = 2;
+
+			expect(calls).toEqual([
+				"first: 1",
+				"unrelated: 1",
+				"first: 2",
+				"second: 2",
+				"batched: 2",
+			]);
+		} finally {
+			stopFirst();
+			stopSecond();
+			stopBatched();
+			stopUnrelated();
+		}
 	});
 
 	it("runs effect reactively until stopped", async () => {
