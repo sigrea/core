@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.8.0
+
+[compare changes](https://github.com/sigrea/core/compare/v0.7.5...v0.8.0)
+
+- Core now ships as ESM and requires Node.js 26 or later. Node can load the same module with `import` and `require()`. TypeScript consumers using legacy CommonJS resolution should use ESM imports or `NodeNext`. Check that your Sigrea adapters declare support for core 0.8 before upgrading.
+- Snapshot handlers notify every subscriber and read the latest value between subscriptions. Subscriptions start immediately. Call the returned function to unsubscribe, pass it to `onDispose` inside a scope, or return it from `onMount` for mount-scoped subscriptions.
+- Computed values release their dependencies when the last observer stops. A failing synchronous effect ends its flush, and scope disposal runs every cleanup before reporting errors.
+
 ## v0.7.5
 
 [compare changes](https://github.com/sigrea/core/compare/v0.7.4...v0.7.5)
