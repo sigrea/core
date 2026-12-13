@@ -45,11 +45,7 @@
 	},
 	"scripts": {
 		"prepack": "vp pack",
-		"smoke": "node --input-type=module -e \"const mod = await import('@sigrea/core'); for (const key of ['signal', 'computed', 'molecule', 'get', 'toSignal']) { if (typeof mod[key] !== 'function') throw new Error(key + ' export is missing'); }\" && node -e \"const mod = require('@sigrea/core'); for (const key of ['signal', 'computed', 'molecule', 'get', 'toSignal']) { if (typeof mod[key] !== 'function') throw new Error(key + ' export is missing'); }\"",
-		"cicheck": "vp check && vp test run && vp pack && vp run smoke",
-		"prepare": "vp config --no-agent",
-		"release_version": "node scripts/release.js prepare",
-		"push_release": "node scripts/release.js push"
+		"cicheck": "vp check && vp test run --allowOnly=false && node scripts/check-package.js"
 	},
 	"dependencies": {
 		"alien-signals": "^3.2.1"
@@ -58,8 +54,6 @@
 		"@arethetypeswrong/core": "^0.18.5",
 		"@types/node": "^24.0.0",
 		"@vitest/coverage-v8": "catalog:",
-		"changelogen": "^0.6.2",
-		"semver": "^7.7.3",
 		"typescript": "5.9.3",
 		"vite-plus": "catalog:",
 		"vitest": "catalog:"
