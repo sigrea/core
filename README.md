@@ -377,8 +377,9 @@ The handler receives `error` and `context`.
 
 Return `ScopeCleanupErrorResponse.Suppress` to prevent the error from being
 thrown.
-Return `ScopeCleanupErrorResponse.Propagate` to rethrow immediately for
-synchronous errors.
+Return `ScopeCleanupErrorResponse.Propagate` to rethrow a single synchronous
+error as-is. Scope disposal runs all cleanups before throwing. Multiple
+unsuppressed errors are reported together in an `AggregateError`.
 
 ## Development
 

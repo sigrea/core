@@ -42,6 +42,53 @@ describe("watchEffect", () => {
 		expect(cleanups).toBe(1);
 	});
 
+	it("discards skipped sync jobs and notifies them on the next relevant update", () => {
+		const source = signal(0);
+		const unrelated = signal(0);
+		const failure = new Error("effect failed");
+		const calls: string[] = [];
+		const stopFirst = watchEffect(
+			() => {
+				const value = source.value;
+				calls.push(`first: ${value}`);
+				if (value === 1) throw failure;
+			},
+			{ flush: "sync" },
+		);
+		const stopSecond = watchEffect(
+			() => {
+				calls.push(`second: ${source.value}`);
+			},
+			{ flush: "sync" },
+		);
+		const stopUnrelated = watchEffect(
+			() => {
+				calls.push(`unrelated: ${unrelated.value}`);
+			},
+			{ flush: "sync" },
+		);
+
+		calls.length = 0;
+		try {
+			expect(() => {
+				source.value = 1;
+			}).toThrow(failure);
+			unrelated.value = 1;
+			source.value = 2;
+
+			expect(calls).toEqual([
+				"first: 1",
+				"unrelated: 1",
+				"first: 2",
+				"second: 2",
+			]);
+		} finally {
+			stopFirst();
+			stopSecond();
+			stopUnrelated();
+		}
+	});
+
 	it("runs effect reactively until stopped", async () => {
 		const count = signal(0);
 		let runs = 0;

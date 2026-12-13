@@ -81,29 +81,8 @@ function runCleanupWithHandling(
 	index: number,
 	total: number,
 	phase: ScopeCleanupPhase,
-	errors?: unknown[],
-): void {
-	const handleError = (
-		error: unknown,
-		asyncError: boolean,
-	): ScopeCleanupErrorResponse | undefined => {
-		const response = resolveCleanupErrorResponse(
-			scope,
-			cleanup,
-			index,
-			total,
-			phase,
-			error,
-		);
-		if (
-			response !== ScopeCleanupErrorResponse.Suppress &&
-			errors !== undefined
-		) {
-			errors.push(error);
-		}
-		return response;
-	};
-
+	errors: unknown[],
+): boolean {
 	try {
 		const result = cleanup();
 		if (isPromiseLike(result)) {
@@ -128,11 +107,23 @@ function runCleanupWithHandling(
 			});
 		}
 	} catch (error) {
-		const response = handleError(error, false);
-		if (response === ScopeCleanupErrorResponse.Propagate) {
-			throw error;
-		}
+		const response = resolveCleanupErrorResponse(
+			scope,
+			cleanup,
+			index,
+			total,
+			phase,
+			error,
+		);
+		if (response === ScopeCleanupErrorResponse.Suppress) return false;
+
+		const propagate = response === ScopeCleanupErrorResponse.Propagate;
+		if (phase === "immediate" && propagate) throw error;
+
+		errors.push(error);
+		return propagate;
 	}
+	return false;
 }
 
 function throwAggregateCleanupError(
@@ -211,11 +202,12 @@ export class Scope {
 
 		const total = cleanups.length;
 		const errors: unknown[] = [];
+		let propagate = false;
 
 		for (let index = cleanups.length - 1; index >= 0; index -= 1) {
 			const cleanup = cleanups[index];
 			const executionIndex = total - 1 - index;
-			runCleanupWithHandling(
+			const shouldPropagate = runCleanupWithHandling(
 				this,
 				cleanup,
 				executionIndex,
@@ -223,8 +215,10 @@ export class Scope {
 				"dispose",
 				errors,
 			);
+			propagate ||= shouldPropagate;
 		}
 
+		if (propagate && errors.length === 1) throw errors[0];
 		throwAggregateCleanupError(errors, this, "dispose");
 	}
 
