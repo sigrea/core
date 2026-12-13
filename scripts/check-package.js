@@ -11,7 +11,6 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { peers } from "./package-smoke.mjs";
 
 const vp = process.env.VP_CLI_BIN ?? "vp";
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -23,7 +22,7 @@ const tarball = join(consumer, "package.tgz");
 const output = process.argv[2];
 
 function runOnMinimumNode(args) {
-	execFileSync(vp, ["env", "exec", "--node", "24.0.0", ...args], {
+	execFileSync(vp, ["env", "exec", "--node", "26.0.0", ...args], {
 		cwd: consumer,
 		stdio: "inherit",
 	});
@@ -48,7 +47,6 @@ try {
 		"--no-audit",
 		"--no-fund",
 		"./package.tgz",
-		...peers,
 	]);
 	const installed = JSON.parse(
 		readFileSync(join(consumer, "node_modules", name, "package.json"), "utf8"),
@@ -59,19 +57,7 @@ try {
 		`Unexpected packed version of ${name}`,
 	);
 
-	for (const format of ["esm", "cjs"]) {
-		runOnMinimumNode([
-			"node",
-			"--input-type=module",
-			"-e",
-			`import { createRequire } from "node:module";
-			import { smoke } from "./package-smoke.mjs";
-			const format = process.argv[1];
-			await smoke(format === "cjs" ? createRequire(import.meta.url) : name => import(name));
-			console.log(format.toUpperCase(), "package smoke passed on", process.version);`,
-			format,
-		]);
-	}
+	runOnMinimumNode(["node", "package-smoke.mjs"]);
 	if (output) {
 		const directory = resolve(output);
 		mkdirSync(directory, { recursive: true });

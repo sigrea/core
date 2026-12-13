@@ -40,6 +40,8 @@ Inspired by:
 
 ## Install
 
+Sigrea core ships as ESM and requires Node.js 26 or later.
+
 ```bash
 npm install @sigrea/core
 ```
@@ -381,8 +383,6 @@ Return `ScopeCleanupErrorResponse.Propagate` to rethrow immediately for
 synchronous errors.
 
 ## Development
-
-This package supports Node.js 24 or later.
 
 ### Browser dev flag
 
