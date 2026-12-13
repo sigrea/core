@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.5
+
+[compare changes](https://github.com/sigrea/core/compare/v0.7.4...v0.7.5)
+
+The npm tarball is now tested in a clean Node 24 project before publishing.
+
 ## v0.7.4
 
 [compare changes](https://github.com/sigrea/core/compare/v0.7.3...v0.7.4)
