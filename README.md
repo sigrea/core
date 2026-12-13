@@ -307,6 +307,10 @@ Notes:
   `resumeTracking()`, which control dependency collection while code runs.
 - Child molecules created via `get()` are disposed with their parent.
 
+Snapshot handlers subscribe immediately. To tie a subscription to a scope,
+call `onDispose(handler.subscribe(listener))` inside that scope. In a molecule,
+use `onMount(() => handler.subscribe(listener))` to subscribe on each mount.
+
 ## Testing
 
 ```ts
