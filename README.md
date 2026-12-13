@@ -40,6 +40,8 @@ Inspired by:
 
 ## Install
 
+Sigrea core ships as ESM and requires Node.js 26 or later.
+
 ```bash
 npm install @sigrea/core
 ```
@@ -386,8 +388,6 @@ error as-is. Scope disposal runs all cleanups before throwing. Multiple
 unsuppressed errors are reported together in an `AggregateError`.
 
 ## Development
-
-This package supports Node.js 24 or later.
 
 ### Browser dev flag
 
