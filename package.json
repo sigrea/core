@@ -1,6 +1,6 @@
 {
 	"name": "@sigrea/core",
-	"version": "0.7.5",
+	"version": "0.8.0",
 	"description": "Reactive primitives, deep signals, and molecule lifecycles for Sigrea.",
 	"keywords": [
 		"computed",
