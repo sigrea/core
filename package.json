@@ -45,7 +45,7 @@
 	},
 	"scripts": {
 		"prepack": "vp pack",
-		"cicheck": "vp check && vp test run --allowOnly=false && node scripts/check-package.js"
+		"cicheck": "node scripts/release.js --check && vp check && vp test run --allowOnly=false && node scripts/check-package.js"
 	},
 	"dependencies": {
 		"alien-signals": "^3.2.1"
