@@ -370,6 +370,7 @@ function flush(): void {
 			}
 		}
 	} catch (error) {
+		// Match alien-signals: abandon this flush when a synchronous effect throws.
 		// Allow discarded effects to be queued on their next dependency change.
 		for (const effect of queue) {
 			effect.flags |= ReactiveFlags.Watching | ReactiveFlags.Recursed;
