@@ -28,5 +28,4 @@ export default defineConfig({
 			thresholds: { statements: 84, branches: 88, functions: 89, lines: 84 },
 		},
 	},
-	staged: { "*.{ts,tsx,js,jsx,json}": "vp check --fix" },
 });

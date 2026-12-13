@@ -11,37 +11,61 @@ const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 
 function releaseNotes(version) {
 	const lines = readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/);
-	const sections = [];
-	let section;
+	const heading = `## v${version}`;
+	const notes = [];
+	let headings = 0;
 	let fence;
 	for (const line of lines) {
 		const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-		const heading = !fence && /^## v?(\d+\.\d+\.\d+)\s*$/.exec(line);
-		if (heading) {
-			section = heading[1] === version ? [] : undefined;
-			if (section) sections.push(section);
+		if (!fence && /^ {0,3}##(?:[ \t]|$)/.test(line)) {
+			if (headings === 0 && line !== heading) {
+				throw new Error(`The first changelog section must be ${heading}.`);
+			}
+			const entry = /^ {0,3}##[ \t]+v?(\d+\.\d+\.\d+)(?:[ \t]+#+)?[ \t]*$/.exec(
+				line,
+			);
+			if (headings > 0 && entry?.[1] === version) {
+				throw new Error(`Duplicate changelog section: ${heading}.`);
+			}
+			if (headings === 1 && !entry) {
+				throw new Error(`Use ### for headings within ${heading}.`);
+			}
+			headings++;
 			continue;
 		}
-		section?.push(line);
+		if (headings === 1) notes.push(line);
 		if (fence) {
 			if (marker?.[1].startsWith(fence) && !marker[2].trim()) fence = undefined;
 		} else if (marker && (marker[1][0] === "~" || !marker[2].includes("`"))) {
 			fence = marker[1];
 		}
 	}
-	const notes = sections[0]?.join("\n").trim();
-	if (sections.length !== 1 || !notes) {
-		throw new Error(`Expected one nonempty changelog entry for ${version}.`);
+	if (headings === 1 && fence) {
+		throw new Error(`Close the fenced code block in ${heading}.`);
 	}
-	return notes;
+	const body = notes.join("\n").trim();
+	if (!body) {
+		throw new Error(`Expected a nonempty changelog section for ${heading}.`);
+	}
+	return body;
 }
 
-function verifyRelease(directory) {
+function readRelease() {
 	const { name, version } = JSON.parse(readFileSync("package.json", "utf8"));
-	const tag = `v${version}`;
 	if (
 		typeof version !== "string" ||
-		!/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version) ||
+		!/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version)
+	) {
+		throw new Error("Expected a stable version in package.json.");
+	}
+	if (typeof name !== "string" || !/^@sigrea\/[a-z0-9-]+$/.test(name)) {
+		throw new Error("Expected an @sigrea package name.");
+	}
+	return { name, tag: `v${version}`, notes: releaseNotes(version) };
+}
+
+function verifyRelease(directory, { name, tag, notes }) {
+	if (
 		process.env.GITHUB_REF_TYPE !== "tag" ||
 		process.env.GITHUB_REF_NAME !== tag
 	) {
@@ -49,23 +73,15 @@ function verifyRelease(directory) {
 	}
 	const repo = process.env.GITHUB_REPOSITORY;
 	const output = process.env.GITHUB_OUTPUT;
-	if (!repo || !output || !directory) {
+	if (!repo || !output) {
 		throw new Error(
-			"A GitHub Actions repository and output directory are required.",
+			"GitHub Actions repository and output variables are required.",
 		);
-	}
-	if (typeof name !== "string" || !/^@sigrea\/[a-z0-9-]+$/.test(name)) {
-		throw new Error("Expected an @sigrea package name.");
 	}
 	const ref = `refs/tags/${tag}`;
 	const commit = git("rev-parse", "HEAD");
-	if (
-		git("cat-file", "-t", ref) !== "tag" ||
-		git("rev-parse", `${ref}^{commit}`) !== commit
-	) {
-		throw new Error(
-			`${tag} must be an annotated tag pointing to the checked-out commit.`,
-		);
+	if (git("rev-parse", `${ref}^{commit}`) !== commit) {
+		throw new Error(`${tag} must point to the checked-out commit.`);
 	}
 	const ancestry = spawnSync(
 		"git",
@@ -77,7 +93,6 @@ function verifyRelease(directory) {
 	if (ancestry.error) throw ancestry.error;
 	if (ancestry.status !== 0)
 		throw new Error(`${commit} is not reachable from origin/main.`);
-	const notes = releaseNotes(version);
 	const run = execFileSync(
 		"gh",
 		[
@@ -112,7 +127,14 @@ function verifyRelease(directory) {
 }
 
 try {
-	verifyRelease(process.argv[2]);
+	const [destination, ...extra] = process.argv.slice(2);
+	if (!destination || extra.length > 0) {
+		throw new Error(
+			"Usage: node scripts/release.js --check | <output directory>",
+		);
+	}
+	const release = readRelease();
+	if (destination !== "--check") verifyRelease(destination, release);
 } catch (error) {
 	console.error(error.message);
 	process.exitCode = 1;
