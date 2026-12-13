@@ -1,21 +1,14 @@
+// @vitest-environment node
+
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-	appendFileSync,
-	mkdtempSync,
-	mkdirSync,
-	readFileSync,
-	rmSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, test } from "vite-plus/test";
 
-const repository = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const script = fileURLToPath(new URL("./release.js", import.meta.url));
 const temporaryDirectories = [];
-const preparedNotes = "### Fixes\n\n- Finish cleanup.";
 
 afterEach(() => {
 	for (const directory of temporaryDirectories.splice(0)) {
@@ -24,528 +17,156 @@ afterEach(() => {
 });
 
 function fixture() {
-	const directory = mkdtempSync(join(tmpdir(), "sigrea-release-test-"));
-	temporaryDirectories.push(directory);
-	const cwd = join(directory, "work");
-	const remote = join(directory, "origin.git");
-	const bin = join(directory, "bin");
-	const stateFile = join(directory, "state.json");
-	const logFile = join(directory, "commands.jsonl");
-	const notes = join(directory, "notes.md");
-	mkdirSync(cwd);
-	mkdirSync(bin);
-	writeFileSync(logFile, "");
-	writeFileSync(notes, preparedNotes + "\n");
-	writeFileSync(
-		stateFile,
-		JSON.stringify({ published: false, githubStatus: 404 }),
-	);
+	const cwd = mkdtempSync(join(tmpdir(), "sigrea-release-test-"));
+	temporaryDirectories.push(cwd);
 	const git = (...args) =>
 		execFileSync("git", args, {
 			cwd,
 			encoding: "utf8",
 			stdio: ["ignore", "pipe", "pipe"],
 		}).trim();
-	git("init", "--bare", remote);
 	git("init", "-b", "main");
 	git("config", "user.name", "Release fixture");
 	git("config", "user.email", "fixture@example.invalid");
 	git("config", "commit.gpgSign", "false");
 	git("config", "tag.gpgSign", "false");
-	git("config", "core.hooksPath", join(directory, "hooks"));
-	git("remote", "add", "origin", remote);
-	writeFileSync(join(cwd, ".gitignore"), "node_modules\n");
+	git("config", "core.hooksPath", join(cwd, "hooks"));
 	writeFileSync(
 		join(cwd, "package.json"),
-		JSON.stringify(
-			{
-				name: "@sigrea/fixture",
-				version: "1.0.0",
-				type: "module",
-				repository: "https://github.com/sigrea/fixture.git",
-				exports: { import: "./index.mjs", require: "./index.cjs" },
-				scripts: {
-					smoke: `node --input-type=module -e "import { value } from '@sigrea/fixture'; if (value !== 1) process.exit(1)" && node -e "if (require('@sigrea/fixture').value !== 1) process.exit(1)"`,
-				},
-			},
-			null,
-			"\t",
-		).replace('"exports": {', '"files": ["dist"],\n\t"exports": {') + "\n",
+		'{"name":"@sigrea/fixture","version":"1.0.1"}',
 	);
-	writeFileSync(
-		join(cwd, "CHANGELOG.md"),
-		"# @sigrea/fixture\n\n\n## v1.0.0\n\nInitial release.\n",
-	);
-	git("add", ".gitignore", "package.json", "CHANGELOG.md");
-	git("commit", "-m", "feat: initial fixture");
-	git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
-	git("push", "-u", "origin", "main", "refs/tags/v1.0.0");
-	symlinkSync(
-		join(repository, "node_modules"),
-		join(cwd, "node_modules"),
-		"dir",
-	);
-	const mock = String.raw`#!${process.execPath}
-import { appendFileSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { basename, dirname, join } from 'node:path';
-const tool = basename(process.argv[1]);
-const args = process.argv.slice(2);
-const state = JSON.parse(readFileSync(process.env.RELEASE_TEST_STATE, 'utf8'));
-appendFileSync(process.env.RELEASE_TEST_LOG, JSON.stringify({tool, args, cwd:process.cwd()})+'\n');
-const save = () => writeFileSync(process.env.RELEASE_TEST_STATE, JSON.stringify(state));
-if (tool === 'vp') {
- if (state.checkFails && (args[0] === 'check' || args[1] === 'cicheck')) process.exit(1);
- if (state.dirtyCheck && args[1] === 'cicheck') appendFileSync('CHANGELOG.md','changed by check');
- if (args[0] === 'exec') throw new Error('Release preparation must not run an external notes generator');
-} else if (tool === 'pnpm') {
- const packageDir = join(dirname(args[2]), 'pack-source-root');
- const packed = join(packageDir, 'package'); mkdirSync(packed, {recursive:true});
- copyFileSync('package.json', join(packed,'package.json'));
- writeFileSync(join(packed,'index.mjs'), 'export const value = '+(state.brokenTarball ? 0 : 1)+';');
- writeFileSync(join(packed,'index.cjs'), 'exports.value = '+(state.brokenTarball ? 0 : 1)+';');
- execFileSync('tar',['-czf',args[2],'-C',packageDir,'package']);
-} else if (tool === 'npm') {
- if (args[0] === 'view') {
-  if (state.npmError) { console.log(JSON.stringify({error:{code:state.npmError}})); process.exit(1); }
-  if (!state.published) { console.log(JSON.stringify({error:{code:'E404'}})); process.exit(1); }
-  console.log(JSON.stringify(JSON.parse(readFileSync('package.json','utf8')).version));
- } else if (args[0] === 'run') {
-  const pkg=JSON.parse(readFileSync('package.json','utf8'));
-  const result=spawnSync('/bin/sh',['-c',pkg.scripts.smoke],{stdio:'inherit'}); process.exit(result.status);
- } else if (args[0] === 'publish') {
-  if (state.publishFails) process.exit(1);
-  state.published=true; save();
- }
-} else if (tool === 'gh') {
- if (args[0] === 'api') {
-  console.log('HTTP/2.0 '+state.githubStatus+' Status\n\n{}');
-  if (state.githubStatus !== 200) process.exit(1);
- } else {
-  if (state.failRelease) process.exit(1);
-  state.releaseBody=readFileSync(args[args.indexOf('--notes-file')+1], 'utf8');
-  state.githubStatus=200; save();
- }
-}
-`;
-	// Keep stubs and their state outside the repo so git status stays clean.
-	for (const tool of ["vp", "pnpm", "npm", "gh"]) {
-		writeFileSync(join(bin, tool), mock, { mode: 0o755 });
+	function changelog(value) {
+		writeFileSync(join(cwd, "CHANGELOG.md"), value);
 	}
-	const env = {
-		...process.env,
-		PATH: `${bin}:${process.env.PATH}`,
-		SIGREA_RELEASE_VERSION: "1.0.1",
-		GITHUB_REF_TYPE: "tag",
-		GITHUB_REF_NAME: "v1.0.1",
-		GITHUB_REPOSITORY: "sigrea/fixture",
-		GITHUB_TOKEN: "",
-		GH_TOKEN: "",
-		RELEASE_TEST_STATE: stateFile,
-		RELEASE_TEST_LOG: logFile,
-	};
-	return {
-		cwd,
-		remote,
-		notes,
-		git,
-		state(update) {
-			writeFileSync(
-				stateFile,
-				JSON.stringify({
-					...JSON.parse(readFileSync(stateFile, "utf8")),
-					...update,
-				}),
-			);
-		},
-		releaseBody() {
-			return JSON.parse(readFileSync(stateFile, "utf8")).releaseBody;
-		},
-		events() {
-			return readFileSync(logFile, "utf8")
-				.trim()
-				.split("\n")
-				.filter(Boolean)
-				.map((line) => JSON.parse(line));
-		},
-		run(
-			action,
-			override = {},
-			input = "y\n",
-			args = action === "prepare" ? [notes] : [],
-		) {
-			return spawnSync(
-				process.execPath,
-				[join(repository, "scripts/release.js"), action, ...args],
-				{
-					cwd,
-					env: { ...env, ...override },
-					encoding: "utf8",
-					input,
-					timeout: 15000,
-				},
-			);
-		},
-	};
-}
-
-function prepare(f) {
-	const result = f.run("prepare");
-	expect(result.status, result.stdout + result.stderr).toBe(0);
-}
-
-test("prepares one formatted commit and an annotated tag without publishing", () => {
-	const f = fixture();
-	const order = f.notes + ".order";
-	writeFileSync(order, "package.json\n");
-	f.git("config", "diff.orderFile", order);
-	const before = f.git("rev-parse", "HEAD");
-	prepare(f);
-	expect(f.git("rev-list", "--count", `${before}..HEAD`)).toBe("1");
-	expect(f.git("show", "HEAD:package.json")).toBe(
-		f
-			.git("show", before + ":package.json")
-			.replace('"version": "1.0.0"', '"version": "1.0.1"'),
+	changelog(
+		"# Changelog\n\n## v1.0.1\n\nFix disposal.\n\n## 1.0.0\n\nInitial release.\n",
 	);
-	expect(f.git("cat-file", "-t", "v1.0.1")).toBe("tag");
-	expect(f.git("rev-parse", "v1.0.1^{commit}")).toBe(
-		f.git("rev-parse", "HEAD"),
-	);
-	expect(f.git("status", "--porcelain")).toBe("");
-	expect(f.git("show", "HEAD:CHANGELOG.md")).toBe(
-		"# @sigrea/fixture\n\n## v1.0.1\n\n" +
-			preparedNotes +
-			"\n\n\n## v1.0.0\n\nInitial release.",
-	);
-	expect(f.events().map(({ tool, args }) => [tool, args])).toEqual([
-		["vp", ["run", "cicheck"]],
-	]);
-	expect(f.git("ls-remote", "origin", "refs/tags/v1.0.1")).toBe("");
-});
-
-test.each([
-	"",
-	"## v1.0.1\n\nDuplicate heading",
-	"### Changes in 1.0.0\n\nLooks like a release heading",
-])(
-	"rejects invalid release notes before writing files or running checks",
-	(notes) => {
-		const f = fixture();
-		const before = f.git("rev-parse", "HEAD");
-		writeFileSync(f.notes, notes);
-		expect(f.run("prepare").stderr).toContain("Write nonempty release notes");
-		expect(f.git("rev-parse", "HEAD")).toBe(before);
-		expect(f.git("status", "--porcelain")).toBe("");
-		expect(f.events()).toEqual([]);
-	},
-);
-
-test("requires the reviewed release notes file", () => {
-	const f = fixture();
-	const result = f.run("prepare", {}, "y\n", []);
-	expect(result.status).not.toBe(0);
-	expect(result.stderr).toContain("Pass a Markdown file");
-	expect(f.events()).toEqual([]);
-	expect(f.git("status", "--porcelain")).toBe("");
-});
-
-test("preserves the staged files when a commit hook refuses the release", () => {
-	const f = fixture();
-	const hooks = f.git("config", "core.hooksPath");
-	mkdirSync(hooks);
-	writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", {
-		mode: 0o755,
-	});
-	const before = f.git("rev-parse", "HEAD");
-	const result = f.run("prepare");
-	expect(result.status).not.toBe(0);
-	expect(result.stderr).toContain("Resolve the commit failure");
-	expect(f.git("rev-parse", "HEAD")).toBe(before);
-	expect(f.git("diff", "--cached", "--name-only")).toBe(
-		"CHANGELOG.md\npackage.json",
-	);
-	expect(f.git("tag", "--list", "v1.0.1")).toBe("");
-});
-
-test("recovers from a tag failure without changing the release commit or notes", () => {
-	const f = fixture();
-	const tagLock = join(f.cwd, ".git", "refs", "tags", "v1.0.1.lock");
-	writeFileSync(tagLock, "");
-	const result = f.run("prepare");
-	const commit = f.git("rev-parse", "HEAD");
-	expect(result.status).not.toBe(0);
-	expect(result.stderr).toContain("Release commit " + commit + " exists.");
-	expect(f.git("tag", "--list", "v1.0.1")).toBe("");
-	rmSync(tagLock);
-	writeFileSync(f.notes, "Different notes.\n");
-	expect(f.run("prepare").status).not.toBe(0);
-	expect(f.git("tag", "--list", "v1.0.1")).toBe("");
-	writeFileSync(f.notes, preparedNotes + "\n");
-	prepare(f);
-	expect(f.git("rev-parse", "v1.0.1^{commit}")).toBe(commit);
-	expect(f.git("rev-parse", "HEAD")).toBe(commit);
-	expect(f.git("cat-file", "-t", "v1.0.1")).toBe("tag");
-	expect(f.events()).toHaveLength(1);
-	expect(f.git("ls-remote", "origin", "refs/tags/v1.0.1")).toBe("");
-});
-
-test("does not tag a prepared commit after origin/main advances", () => {
-	const f = fixture();
-	const tagLock = join(f.cwd, ".git", "refs", "tags", "v1.0.1.lock");
-	writeFileSync(tagLock, "");
-	expect(f.run("prepare").status).not.toBe(0);
-	const prepared = f.git("rev-parse", "HEAD");
-	rmSync(tagLock);
-	f.git("switch", "-c", "other", "HEAD^");
-	f.git("commit", "--allow-empty", "-m", "docs: advance main");
-	f.git("push", "origin", "HEAD:main");
-	f.git("switch", "main");
-	expect(f.run("prepare").stderr).toContain("only the expected release commit");
-	expect(f.git("rev-parse", "HEAD")).toBe(prepared);
-	expect(f.git("tag", "--list", "v1.0.1")).toBe("");
-});
-
-test.each([
-	"printf '\\nhook changed the notes\\n' >> CHANGELOG.md\ngit add CHANGELOG.md",
-	"git update-index --chmod=+x CHANGELOG.md",
-])("does not tag a release commit changed by a hook (%s)", (command) => {
-	const f = fixture();
-	const hooks = f.git("config", "core.hooksPath");
-	mkdirSync(hooks);
-	writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\n" + command + "\n", {
-		mode: 0o755,
-	});
-	expect(f.run("prepare").status).not.toBe(0);
-	expect(f.git("tag", "--list", "v1.0.1")).toBe("");
-	expect(f.run("prepare").status).not.toBe(0);
-});
-
-test.each(["not-a-version", "v1.0.1", "1.0.0", "0.9.9", "1.0.1-beta.1", ""])(
-	"rejects version %j before changing the tree",
-	(version) => {
-		const f = fixture();
-		const before = f.git("rev-parse", "HEAD");
-		expect(
-			f.run("prepare", { SIGREA_RELEASE_VERSION: version }).status,
-		).not.toBe(0);
-		expect(f.git("rev-parse", "HEAD")).toBe(before);
-		expect(f.git("status", "--porcelain")).toBe("");
-		expect(f.events()).toEqual([]);
-	},
-);
-
-test.each(["dirty", "branch", "tag", "remote-tag", "ahead", "behind"])(
-	"rejects a %s preparation state",
-	(state) => {
-		const f = fixture();
-		if (state === "dirty") appendFileSync(join(f.cwd, "CHANGELOG.md"), "dirty");
-		if (state === "branch") f.git("switch", "-c", "feature");
-		if (state === "tag" || state === "remote-tag") {
-			f.git("tag", "-a", "v1.0.1", "-m", "already exists");
-			if (state === "remote-tag") {
-				f.git("push", "origin", "refs/tags/v1.0.1");
-				f.git("tag", "-d", "v1.0.1");
-			}
-		}
-		if (state === "ahead" || state === "behind") {
-			appendFileSync(join(f.cwd, "CHANGELOG.md"), "another commit");
-			f.git("commit", "-am", "docs: another change");
-			if (state === "behind") {
-				f.git("push", "origin", "main");
-				f.git("switch", "--detach", "HEAD^");
-				f.git("branch", "-f", "main", "HEAD");
-				f.git("switch", "main");
-			}
-		}
-		const before = f.git("rev-parse", "HEAD");
-		const status = f.git("status", "--porcelain");
-		expect(f.run("prepare").status).not.toBe(0);
-		expect(f.git("rev-parse", "HEAD")).toBe(before);
-		expect(f.git("status", "--porcelain")).toBe(status);
-		expect(f.events()).toEqual([]);
-	},
-);
-
-test.each([{ checkFails: true }, { dirtyCheck: true }])(
-	"stops when the pre-release check fails or changes files: %j",
-	(state) => {
-		const f = fixture();
-		const before = f.git("rev-parse", "HEAD");
-		f.state(state);
-		expect(f.run("prepare").status).not.toBe(0);
-		expect(f.git("rev-parse", "HEAD")).toBe(before);
-		expect(f.events()).toHaveLength(1);
-		expect(f.git("tag", "--list", "v1.0.1")).toBe("");
-	},
-);
-
-test("pushes only the release tag even when followTags is configured", () => {
-	const f = fixture();
-	prepare(f);
-	f.git("tag", "-a", "unrelated", "-m", "unrelated");
-	f.git("config", "push.followTags", "true");
-	const result = f.run("push");
-	expect(result.status, result.stdout + result.stderr).toBe(0);
-	expect(f.git("ls-remote", "origin", "refs/tags/v1.0.1")).not.toBe("");
-	expect(f.git("ls-remote", "origin", "refs/tags/unrelated")).toBe("");
-	expect(f.git("rev-parse", "origin/main")).toBe(f.git("rev-parse", "HEAD"));
-});
-
-test("does not push the tag when the remote rejects main", () => {
-	const f = fixture();
-	prepare(f);
-	const before = f.git("rev-parse", "origin/main");
+	git("add", "CHANGELOG.md", "package.json");
+	git("commit", "-m", "chore: release v1.0.1");
+	git("tag", "-a", "v1.0.1", "-m", "v1.0.1");
+	git("update-ref", "refs/remotes/origin/main", "HEAD");
+	const outputDir = join(cwd, "release");
+	const outputs = join(cwd, "outputs");
+	const request = join(cwd, "request.json");
 	writeFileSync(
-		join(f.remote, "hooks/update"),
-		'#!/bin/sh\n[ "$1" != refs/heads/main ]\n',
+		join(cwd, "gh"),
+		`#!${process.execPath}
+const { writeFileSync } = require('node:fs');
+writeFileSync(process.env.RELEASE_TEST_REQUEST, JSON.stringify(process.argv.slice(2)));
+if (process.env.RELEASE_TEST_CI === 'error') process.exit(1);
+if (process.env.RELEASE_TEST_CI === 'success') console.log('https://github.example/actions/runs/1');
+`,
 		{ mode: 0o755 },
 	);
-	expect(f.run("push").status).not.toBe(0);
-	expect(f.git("ls-remote", "origin", "refs/tags/v1.0.1")).toBe("");
-	expect(f.git("ls-remote", "origin", "refs/heads/main").split("\t")[0]).toBe(
-		before,
-	);
-});
-
-test("rejects a release tag pointing to a different commit", () => {
-	const f = fixture();
-	prepare(f);
-	f.git("commit", "--allow-empty", "-m", "chore: another commit");
-	expect(f.run("push").status).not.toBe(0);
-	expect(f.git("ls-remote", "origin", "refs/tags/v1.0.1")).toBe("");
-});
-
-test.each(["lightweight", "remote-changed", "cancel"])(
-	"rejects unsafe or cancelled push: %s",
-	(state) => {
-		const f = fixture();
-		prepare(f);
-		if (state === "lightweight") {
-			f.git("tag", "-d", "v1.0.1");
-			f.git("tag", "v1.0.1");
-		}
-		if (state === "remote-changed") {
-			f.git("commit", "--allow-empty", "-m", "chore: remote change");
-			f.git("push", "origin", "main");
-			f.git("switch", "--detach", "HEAD^");
-			f.git("branch", "-f", "main", "HEAD");
-			f.git("switch", "main");
-		}
-		const result = f.run("push", {}, state === "cancel" ? "n\n" : "y\n");
-		expect(result.status).not.toBe(0);
-		expect(f.git("ls-remote", "origin", "refs/tags/v1.0.1")).toBe("");
-	},
-);
-
-test.each(["version", "off-main", "notes"])(
-	"rejects invalid publish input: %s",
-	(state) => {
-		const f = fixture();
-		pushed(f);
-		if (state === "version") {
-			expect(f.run("publish", { GITHUB_REF_NAME: "v9.9.9" }).status).not.toBe(
-				0,
-			);
-		} else {
-			if (state === "off-main")
-				f.git("update-ref", "refs/remotes/origin/main", "HEAD^");
-			if (state === "notes")
-				writeFileSync(join(f.cwd, "CHANGELOG.md"), "# Changelog\n");
-			expect(f.run("publish").status).not.toBe(0);
-		}
-		expect(
-			f.events().some((event) => event.tool === "npm" || event.tool === "gh"),
-		).toBe(false);
-	},
-);
-
-function pushed(f) {
-	prepare(f);
-	expect(f.run("push").status).toBe(0);
+	return {
+		changelog,
+		git,
+		notes: () => readFileSync(join(outputDir, "notes.md"), "utf8"),
+		outputs: () => readFileSync(outputs, "utf8"),
+		request: () => JSON.parse(readFileSync(request, "utf8")),
+		run(overrides = {}) {
+			return spawnSync(process.execPath, [script, outputDir], {
+				cwd,
+				encoding: "utf8",
+				env: {
+					...process.env,
+					PATH: `${cwd}:${process.env.PATH}`,
+					GITHUB_REF_TYPE: "tag",
+					GITHUB_REF_NAME: "v1.0.1",
+					GITHUB_REPOSITORY: "sigrea/fixture",
+					GITHUB_OUTPUT: outputs,
+					RELEASE_TEST_REQUEST: request,
+					RELEASE_TEST_CI: "success",
+					...overrides,
+				},
+			});
+		},
+	};
 }
 
-test("checks the packed ESM/CJS package before publishing and creating the release", () => {
+test("checks CI for the tagged main commit and writes its changelog entry", () => {
 	const f = fixture();
-	pushed(f);
-	const result = f.run("publish");
-	expect(result.status, result.stdout + result.stderr).toBe(0);
-	const events = f.events();
-	expect(events.filter((event) => event.tool === "pnpm")).toHaveLength(1);
-	const smoke = events.findIndex(
-		(event) => event.tool === "npm" && event.args[0] === "run",
+	const commit = f.git("rev-parse", "HEAD");
+	const result = f.run();
+	expect(result.status, result.stderr).toBe(0);
+	expect(f.request()).toEqual([
+		"api",
+		"--method",
+		"GET",
+		"repos/sigrea/fixture/actions/workflows/ci.yml/runs",
+		"-f",
+		"branch=main",
+		"-f",
+		"event=push",
+		"-f",
+		`head_sha=${commit}`,
+		"-f",
+		"status=success",
+		"--jq",
+		expect.any(String),
+	]);
+	expect(f.notes()).toBe("Fix disposal.\n");
+	expect(f.outputs()).toBe(
+		`name=@sigrea/fixture\nnode-version=${process.versions.node}\n`,
 	);
-	const publish = events.findIndex(
-		(event) => event.tool === "npm" && event.args[0] === "publish",
+});
+
+test("keeps nested headings and version lines inside fenced code in release notes", () => {
+	const f = fixture();
+	const notes =
+		"### Examples\n\n```markdown\n## v1.0.1\n```\n\nFix disposal.\n";
+	f.changelog(
+		`# Changelog\n\n## v1.0.1\n\n${notes}\n## 1.0.0\n\nInitial release.\n`,
 	);
-	expect(smoke).toBeGreaterThan(-1);
-	expect(publish).toBeGreaterThan(smoke);
-	expect(events[smoke].cwd).not.toBe(f.cwd);
-	expect(events.at(-1).args.slice(0, 2)).toEqual(["release", "create"]);
+	const result = f.run();
+	expect(result.status, result.stderr).toBe(0);
+	expect(f.notes()).toBe(notes);
 });
 
-test("does not publish a broken tarball", () => {
+test.each([
+	"## v1.0.0\nOlder version.",
+	"## v1.0.1\n\n## v1.0.0\nOlder version.",
+	"## v1.0.1\nFirst entry.\n## 1.0.1\nSecond entry.",
+])("rejects missing, empty or duplicate changelog entries (%j)", (sections) => {
 	const f = fixture();
-	pushed(f);
-	f.state({ brokenTarball: true });
-	expect(f.run("publish").status).not.toBe(0);
-	expect(
-		f
-			.events()
-			.some((event) => event.tool === "npm" && event.args[0] === "publish"),
-	).toBe(false);
+	f.changelog(`# Changelog\n\n${sections}\n`);
+	const result = f.run();
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain(
+		"Expected one nonempty changelog entry for 1.0.1.",
+	);
 });
 
-test.each(["ECONNRESET", "E403"])(
-	"does not treat npm %s as an unpublished version",
-	(npmError) => {
-		const f = fixture();
-		pushed(f);
-		f.state({ npmError });
-		expect(f.run("publish").status).not.toBe(0);
-		expect(
-			f.events().some((event) => event.tool === "pnpm" || event.tool === "gh"),
-		).toBe(false);
-	},
-);
-
-test("does not create a GitHub Release if npm publish fails", () => {
+test.each(["missing", "error"])("stops when exact main CI is %s", (state) => {
 	const f = fixture();
-	pushed(f);
-	f.state({ publishFails: true });
-	expect(f.run("publish").status).not.toBe(0);
-	expect(f.events().some((event) => event.tool === "gh")).toBe(false);
+	const result = f.run({ RELEASE_TEST_CI: state });
+	expect(result.status).toBe(1);
+	expect(f.notes).toThrow();
 });
 
-test("retries release creation after publishing without publishing npm twice", () => {
+test("rejects a version mismatch", () => {
 	const f = fixture();
-	pushed(f);
-	f.state({ failRelease: true });
-	expect(f.run("publish").status).not.toBe(0);
-	f.state({ failRelease: false });
-	const retry = f.run("publish");
-	expect(retry.status, retry.stdout + retry.stderr).toBe(0);
-	expect(
-		f
-			.events()
-			.filter((event) => event.tool === "npm" && event.args[0] === "publish"),
-	).toHaveLength(1);
-	expect(f.releaseBody()).toBeTruthy();
+	const result = f.run({ GITHUB_REF_NAME: "v1.0.0" });
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain(
+		"The Git tag must match the stable package version.",
+	);
 });
 
-test("does not create a release when the GitHub lookup fails", () => {
+test("rejects a lightweight tag", () => {
 	const f = fixture();
-	pushed(f);
-	f.state({ published: true, githubStatus: 503 });
-	expect(f.run("publish").status).not.toBe(0);
-	expect(f.events().at(-1).args[0]).toBe("api");
+	f.git("tag", "-d", "v1.0.1");
+	f.git("tag", "v1.0.1");
+	const result = f.run();
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain("must be an annotated tag");
 });
 
-test("leaves existing GitHub Release notes unchanged on a rerun", () => {
+test("rejects a tag outside main", () => {
 	const f = fixture();
-	pushed(f);
-	const notes = "Release notes edited by the maintainer.";
-	f.state({ published: true, githubStatus: 200, releaseBody: notes });
-	const result = f.run("publish");
-	expect(result.status, result.stdout + result.stderr).toBe(0);
-	expect(f.releaseBody()).toBe(notes);
+	f.git("commit", "--allow-empty", "-m", "chore: unmerged change");
+	f.git("tag", "-f", "-a", "v1.0.1", "-m", "v1.0.1");
+	const result = f.run();
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain("is not reachable from origin/main.");
 });

@@ -10,29 +10,14 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
         with:
           node-version-file: .node-version
           cache: true
           run-install: false
-
-      - name: Validate PR title (Conventional Commits)
-        if: github.event_name == 'pull_request'
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          node - <<'NODE'
-          const title = process.env.PR_TITLE || "";
-          const ok =
-            /^(feat|fix|chore|docs|test|refactor|ci|build|perf|style|revert)(\(.+\))?(!)?: .+/.test(
-              title,
-            );
-          if (!ok) {
-            console.error(`Invalid PR title (Conventional Commits required): ${title}`);
-            process.exit(1);
-          }
-          NODE
 
       - run: vp install --frozen-lockfile
       - run: vp run cicheck

@@ -10,5 +10,4 @@ Formatting, lint, and TypeScript settings are in `vite.config.ts` and `tsconfig.
 - Keep molecule and scope cleanup intact when changing lifecycle code. In tests,
   clean up tracked molecules with `disposeTrackedMolecules()`. Signal-only tests
   do not need molecule setup.
-- The local release command must not publish to npm or GitHub. Test release changes
-  in temporary Git repositories with mocked npm and gh commands.
+- Test release changes with temporary Git repositories and mocked npm and gh commands.
