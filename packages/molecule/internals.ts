@@ -16,9 +16,11 @@ export interface MoleculeMetadata {
 	scope: Scope;
 	props: MoleculePropsStore;
 	mountScope?: Scope;
+	startPropsSync?: (scope: Scope) => void;
 	mountJobs: Array<() => void>;
 	disposed: boolean;
 	parent?: MoleculeMetadata;
+	detachParentCleanup?: () => void;
 	children: Set<MoleculeMetadata>;
 }
 
@@ -105,7 +107,10 @@ export function disposeMoleculeInstance(metadata: MoleculeMetadata): void {
 	if (metadata.parent !== undefined) {
 		metadata.parent.children.delete(metadata);
 		metadata.parent = undefined;
+		metadata.detachParentCleanup?.();
+		metadata.detachParentCleanup = undefined;
 	}
+	metadata.startPropsSync = undefined;
 
 	if (errors.length > 0) {
 		throw new AggregateError(errors, "Failed to dispose molecule instance.");
@@ -137,8 +142,15 @@ function mountMoleculeInstance(metadata: MoleculeMetadata): void {
 	}, mountScope);
 
 	try {
+		const startPropsSync = metadata.startPropsSync;
+		if (startPropsSync !== undefined) {
+			runWithScope(mountScope, () => startPropsSync(mountScope));
+			if (mountScope.isDisposed) return;
+		}
+
 		for (const child of metadata.children) {
 			mountMoleculeInstance(child);
+			if (mountScope.isDisposed) return;
 		}
 
 		runWithScope(mountScope, () => {
@@ -233,14 +245,10 @@ export function updateMoleculeProps<
 	}
 }
 
-export function linkChildMolecule<
-	T extends object,
-	TProps extends MoleculePropsInput = MoleculePropsInput,
->(
+export function linkChildMolecule(
 	parent: MoleculeMetadata,
 	child: MoleculeMetadata,
-	instance: MoleculeInstance<T, TProps>,
-): MoleculeInstance<T, TProps> {
+): void {
 	if (child.disposed) {
 		throw new Error(
 			"Cannot link a disposed molecule instance. Create a new instance instead.",
@@ -250,14 +258,15 @@ export function linkChildMolecule<
 	if (child.parent === undefined) {
 		child.parent = parent;
 		parent.children.add(child);
-		onDispose(() => disposeMoleculeInstance(child), parent.scope);
+		child.detachParentCleanup = onDispose(
+			() => disposeMoleculeInstance(child),
+			parent.scope,
+		);
 	} else if (child.parent !== parent) {
 		throw new Error(
 			"Molecule instance is already linked to a different parent. Create a new instance for each parent molecule.",
 		);
 	}
-
-	return instance;
 }
 
 export function pushActiveMoleculeMetadata(metadata: MoleculeMetadata): void {

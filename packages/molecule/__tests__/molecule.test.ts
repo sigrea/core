@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { computed } from "../../core/computed";
 import { nextTick } from "../../core/nextTick";
+import { batch } from "../../core/reactivity";
 import { onDispose } from "../../core/scope";
 import { signal } from "../../core/signal";
 import { toSignal } from "../../core/toSignal";
@@ -787,6 +788,105 @@ describe("molecule", () => {
 		expect(parent.child.identifier.value).toBe(42);
 	});
 
+	it("reads child props during setup and tracks them only while the child is mounted", () => {
+		const source = signal(0);
+		const readProps = vi.fn(() => ({ id: source.value }));
+		const mountedWith: number[] = [];
+		const ChildMolecule = molecule((props: { id: number }) => {
+			onMount(() => {
+				mountedWith.push(props.id);
+			});
+			return { readId: () => props.id };
+		});
+		const ParentMolecule = molecule(() => ({
+			child: get(ChildMolecule, readProps),
+		}));
+		const parent = ParentMolecule();
+		trackMolecule(parent);
+		const child = parent.child;
+
+		source.value = 1;
+		expect(child.readId()).toBe(0);
+		expect(readProps).toHaveBeenCalledTimes(1);
+
+		mountMolecule(parent);
+		expect(mountedWith).toEqual([1]);
+		source.value = 2;
+		expect(child.readId()).toBe(2);
+
+		unmountMolecule(child);
+		source.value = 3;
+		expect(child.readId()).toBe(2);
+		expect(readProps).toHaveBeenCalledTimes(3);
+
+		mountMolecule(child);
+		expect(mountedWith).toEqual([1, 3]);
+		expect(child.readId()).toBe(3);
+	});
+
+	it("detaches child props when its getter unmounts the child during a read", () => {
+		const source = signal(0);
+		const trailing = signal(0);
+		const mounted = vi.fn();
+		const ChildMolecule = molecule((props: { id: number }) => {
+			onMount(mounted);
+			return { readId: () => props.id };
+		});
+		let stopDuringRead: (() => void) | undefined;
+		const readProps = vi.fn(() => {
+			const id = source.value;
+			stopDuringRead?.();
+			return { id: id + trailing.value };
+		});
+		const ParentMolecule = molecule(() => ({
+			child: get(ChildMolecule, readProps),
+		}));
+		const parent = ParentMolecule();
+		trackMolecule(parent);
+		const child = parent.child;
+		stopDuringRead = () => unmountMolecule(child);
+
+		mountMolecule(parent);
+		expect(mounted).not.toHaveBeenCalled();
+		trailing.value = 1;
+		expect(readProps).toHaveBeenCalledTimes(2);
+		expect(child.readId()).toBe(0);
+
+		stopDuringRead = undefined;
+		mountMolecule(child);
+		expect(mounted).toHaveBeenCalledTimes(1);
+		expect(child.readId()).toBe(1);
+	});
+
+	it("allows mount to retry after a child props getter throws", () => {
+		const source = signal(0);
+		const failure = new Error("child props failed");
+		const ChildMolecule = molecule((props: { id: number }) => ({
+			readId: () => props.id,
+		}));
+		const readProps = vi.fn(() => {
+			const id = source.value;
+			if (id === 1) throw failure;
+			return { id };
+		});
+		const ParentMolecule = molecule(() => ({
+			child: get(ChildMolecule, readProps),
+		}));
+		const parent = ParentMolecule();
+		trackMolecule(parent);
+
+		source.value = 1;
+		expect(() => mountMolecule(parent)).toThrow(failure);
+		source.value = 2;
+		expect(readProps).toHaveBeenCalledTimes(2);
+		expect(parent.child.readId()).toBe(0);
+
+		mountMolecule(parent);
+		expect(parent.child.readId()).toBe(2);
+		source.value = 3;
+		expect(parent.child.readId()).toBe(3);
+	});
+
 	it("updates child molecule props when get receives a props getter", () => {
 		let childSetupRuns = 0;
 		const ChildMolecule = molecule((props: { id: number }) => {
@@ -802,6 +902,7 @@ describe("molecule", () => {
 
 		const parent = ParentMolecule({ childId: 42 });
 		trackMolecule(parent);
+		mountMolecule(parent);
 
 		expect(parent.child.identifier.value).toBe(42);
 
@@ -809,6 +910,22 @@ describe("molecule", () => {
 
 		expect(parent.child.identifier.value).toBe(7);
 		expect(childSetupRuns).toBe(1);
+	});
+
+	it("keeps child props when a computed input stays equal", () => {
+		const count = signal(0);
+		const parity = computed(() => count.value % 2);
+		const child = molecule((props: { value: number }) => ({ props }));
+		const parent = molecule(() => ({
+			child: get(child, () => ({ value: parity.value })),
+		}))();
+		trackMolecule(parent);
+		mountMolecule(parent);
+
+		count.value = 2;
+		expect(parent.child.props.value).toBe(0);
+		count.value = 3;
+		expect(parent.child.props.value).toBe(1);
 	});
 
 	it("tracks only top-level props through child props getters", () => {
@@ -831,6 +948,7 @@ describe("molecule", () => {
 		const options = { placement: "start" };
 		const parent = ParentMolecule({ options });
 		trackMolecule(parent);
+		mountMolecule(parent);
 
 		expect(parent.child.placement.value).toBe("start");
 
@@ -873,6 +991,7 @@ describe("molecule", () => {
 
 		const parent = ParentMolecule({ id: 42, label: "initial" });
 		trackMolecule(parent);
+		mountMolecule(parent);
 
 		expect(parent.child.identifier.value).toBe(42);
 		expect(parent.child.label.value).toBe("initial");
@@ -903,13 +1022,14 @@ describe("molecule", () => {
 
 		const parent = ParentMolecule({ id: 1 });
 		trackMolecule(parent);
+		mountMolecule(parent);
 
-		expect(getterRuns).toBe(1);
+		expect(getterRuns).toBe(2);
 
 		disposeMolecule(parent.child);
 		updateMoleculeProps(parent, { id: 2 });
 
-		expect(getterRuns).toBe(1);
+		expect(getterRuns).toBe(2);
 	});
 
 	it("does not run a queued child props getter after the child is disposed", () => {
@@ -918,40 +1038,35 @@ describe("molecule", () => {
 			return { identifier };
 		});
 		let getterRuns = 0;
+		const disposeChild = signal(false);
+		const id = signal(1);
 
-		const ParentMolecule = molecule(
-			(props: { disposeChild: boolean; id: number }) => {
-				const childRef: { current?: ReturnType<typeof ChildMolecule> } = {};
+		const ParentMolecule = molecule(() => ({
+			child: get(ChildMolecule, () => {
+				getterRuns += 1;
+				return { id: id.value };
+			}),
+		}));
 
-				watch(
-					() => props.disposeChild,
-					(shouldDispose) => {
-						if (shouldDispose && childRef.current !== undefined) {
-							disposeMolecule(childRef.current);
-						}
-					},
-					{ flush: "sync" },
-				);
-
-				const child = get(ChildMolecule, () => {
-					getterRuns += 1;
-					return { id: props.id };
-				});
-				childRef.current = child;
-
-				return { child };
-			},
-		);
-
-		const parent = ParentMolecule({ disposeChild: false, id: 1 });
+		const parent = ParentMolecule();
 		trackMolecule(parent);
+		const stop = watch(disposeChild, () => disposeMolecule(parent.child), {
+			flush: "sync",
+		});
 		mountMolecule(parent);
 
-		expect(getterRuns).toBe(1);
+		expect(getterRuns).toBe(2);
 
-		updateMoleculeProps(parent, { disposeChild: true, id: 2 });
+		try {
+			batch(() => {
+				disposeChild.value = true;
+				id.value = 2;
+			});
 
-		expect(getterRuns).toBe(1);
+			expect(getterRuns).toBe(2);
+		} finally {
+			stop();
+		}
 	});
 
 	it("throws when get is called outside molecule setup", () => {
