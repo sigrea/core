@@ -55,6 +55,97 @@ describe("deepSignal", () => {
 		stop();
 	});
 
+	it("notifies synchronous watchers once with the final array contents", () => {
+		const items = deepSignal([{ id: 1 }, { id: 2 }, { id: 3 }]);
+		const snapshots: number[][] = [];
+		const stop = watch(
+			() => items.map((item) => item.id),
+			(value) => {
+				snapshots.push(value);
+			},
+			{ flush: "sync" },
+		);
+		const first = items[0];
+		const last = items[2];
+
+		try {
+			expect(items.shift()).toBe(first);
+			expect(snapshots).toEqual([[2, 3]]);
+
+			const splice = deepSignal([{ id: 0 }]).splice;
+			expect(splice.call(items, 1, 1, { id: 4 }, { id: 5 })[0]).toBe(last);
+			expect(snapshots).toEqual([
+				[2, 3],
+				[2, 4, 5],
+			]);
+		} finally {
+			stop();
+		}
+	});
+
+	it("releases an array mutation batch when a synchronous watcher throws", () => {
+		const items = deepSignal([1, 2, 3]);
+		const count = signal(0);
+		const failure = new Error("watcher failed");
+		const seen: number[] = [];
+		const stopItems = watch(
+			() => items[0],
+			() => {
+				throw failure;
+			},
+			{ flush: "sync" },
+		);
+		const stopCount = watch(
+			count,
+			(value) => {
+				seen.push(value);
+			},
+			{ flush: "sync" },
+		);
+
+		try {
+			expect(() => items.shift()).toThrow(failure);
+			expect([...items]).toEqual([2, 3]);
+			count.value = 1;
+			expect(seen).toEqual([1]);
+		} finally {
+			stopItems();
+			stopCount();
+		}
+	});
+
+	it("does not mutate readonly arrays through shift or splice", () => {
+		const items = deepSignal([1, 2, 3]);
+		const readonlyItems = readonlyDeepSignal(items) as unknown as number[];
+
+		expect(readonlyItems.shift()).toBe(1);
+		expect(readonlyItems.splice(1, 1, 4)).toEqual([2]);
+		expect([...items]).toEqual([1, 2, 3]);
+	});
+
+	it("releases the batch when a native array mutation throws", () => {
+		const raw = [1, 2, 3];
+		Object.defineProperty(raw, "1", { writable: false });
+		const items = deepSignal(raw);
+		const count = signal(0);
+		const seen: number[] = [];
+		const stop = watch(
+			count,
+			(value) => {
+				seen.push(value);
+			},
+			{ flush: "sync" },
+		);
+
+		try {
+			expect(() => items.shift()).toThrow(TypeError);
+			count.value = 1;
+			expect(seen).toEqual([1]);
+		} finally {
+			stop();
+		}
+	});
+
 	it("observes custom class instances", async () => {
 		class Counter {
 			count = 0;
