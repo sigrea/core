@@ -1,9 +1,4 @@
-import {
-	TrackOpType,
-	pauseTracking,
-	resumeTracking,
-	track,
-} from "../../reactivity";
+import { TrackOpType, batch, track, untracked } from "../../reactivity";
 
 import { createBaseHandlers, warnReadonlyOperation } from "./base";
 import type { HandlerHooks } from "./types";
@@ -88,7 +83,7 @@ function createMutationInstrumentation(
 	}
 
 	return function mutationInstrumentation(this: unknown[], ...args: unknown[]) {
-		return runWithoutTracking(this, method, args);
+		return untracked(() => batch(() => callArrayMethod(method, this, args)));
 	};
 }
 
@@ -108,19 +103,6 @@ function shouldRetryIdentitySearch(
 		return result === false;
 	}
 	return result === -1;
-}
-
-function runWithoutTracking(
-	receiver: unknown[],
-	method: MutatingMethod,
-	args: unknown[],
-): unknown {
-	pauseTracking();
-	try {
-		return callArrayMethod(method, receiver, args);
-	} finally {
-		resumeTracking();
-	}
 }
 
 function simulateReadonlyMutation(
