@@ -293,9 +293,10 @@ Notes:
   internal helper needs a signal view of a prop, not as a default return shape.
 - Use `get()` to create and own child molecule instances.
 - `get()` must be called synchronously during molecule setup.
-- `get(Child, props)` passes a static props snapshot. Use
-  `get(Child, () => ({ ... }))` to derive child props reactively from parent
-  props. The child instance is not recreated when live props change.
+- `get(Child, props)` passes a static props snapshot. With
+  `get(Child, () => ({ ... }))`, the getter provides the initial props at setup.
+  Each mount refreshes the props before the child's mount hooks and tracks
+  changes until unmount.
 - Props sync is top-level only. Nested objects are passed through as values;
   replace the top-level prop when a nested value must notify dependents.
 - `onUnmount()` callbacks and `watch()` effects are tied to the mount lifecycle.
