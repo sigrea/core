@@ -810,7 +810,7 @@ class Watcher {
 	private traverse(
 		value: unknown,
 		depth = Number.POSITIVE_INFINITY,
-		seen?: Set<unknown>,
+		seen?: Map<object, number>,
 	): unknown {
 		if (
 			depth <= 0 ||
@@ -820,11 +820,11 @@ class Watcher {
 			return value;
 		}
 
-		const nextSeen = seen ?? new Set<unknown>();
-		if (nextSeen.has(value)) {
+		const nextSeen = seen ?? new Map<object, number>();
+		if ((nextSeen.get(value) ?? 0) >= depth) {
 			return value;
 		}
-		nextSeen.add(value);
+		nextSeen.set(value, depth);
 		const nextDepth = depth - 1;
 
 		if (isSignal(value)) {
