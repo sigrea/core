@@ -257,6 +257,55 @@ describe("watch", () => {
 		stop();
 	});
 
+	it("tracks a shared object to the depth allowed by its shortest path", async () => {
+		const raw: {
+			nested: { count: number; beyond: { count: number } };
+			self?: unknown;
+		} = { nested: { count: 0, beyond: { count: 0 } } };
+		raw.self = raw;
+		const shared = deepSignal(raw);
+		const longFirst = () => ({ long: { shared }, short: shared });
+		const shortFirst = () => ({ short: shared, long: { shared } });
+		let longFirstRuns = 0;
+		let shortFirstRuns = 0;
+		let unboundedRuns = 0;
+		const stopLongFirst = watch(
+			longFirst,
+			() => {
+				longFirstRuns += 1;
+			},
+			{ deep: 2 },
+		);
+		const stopShortFirst = watch(
+			shortFirst,
+			() => {
+				shortFirstRuns += 1;
+			},
+			{ deep: 2 },
+		);
+		const stopUnbounded = watch(
+			longFirst,
+			() => {
+				unboundedRuns += 1;
+			},
+			{ deep: true },
+		);
+
+		try {
+			shared.nested.beyond.count += 1;
+			await nextTick();
+			expect([longFirstRuns, shortFirstRuns, unboundedRuns]).toEqual([0, 0, 1]);
+
+			shared.nested.count += 1;
+			await nextTick();
+			expect([longFirstRuns, shortFirstRuns, unboundedRuns]).toEqual([1, 1, 2]);
+		} finally {
+			stopLongFirst();
+			stopShortFirst();
+			stopUnbounded();
+		}
+	});
+
 	it("reacts to deep changes in map keys when deep is true", async () => {
 		const key = deepSignal({ flag: false });
 		const map = deepSignal(new Map([[key, 1]]));
