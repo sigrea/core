@@ -66,6 +66,43 @@ describe("molecule internals", () => {
 		disposeMolecule(instance);
 	});
 
+	it("unregisters a disposed child's final cleanup from the parent scope", () => {
+		const cleanup = vi.fn();
+		const Child = molecule(() => {
+			onDispose(cleanup);
+			return {};
+		});
+		const Parent = molecule(() => ({ child: get(Child) }));
+		const parent = Parent();
+		const metadata = getMoleculeMetadata(parent);
+		const scope = metadata?.scope as unknown as { cleanups: Set<unknown> };
+
+		try {
+			expect(scope.cleanups.size).toBe(1);
+			disposeMolecule(parent.child);
+			expect(scope.cleanups.size).toBe(0);
+			expect(metadata?.children.size).toBe(0);
+		} finally {
+			disposeMolecule(parent);
+		}
+		expect(cleanup).toHaveBeenCalledTimes(1);
+	});
+
+	it("disposes a child when the parent's setup throws after linking it", () => {
+		const cleanup = vi.fn();
+		const Child = molecule(() => {
+			onDispose(cleanup);
+			return {};
+		});
+		const Parent = molecule(() => {
+			get(Child);
+			throw new Error("parent setup failed");
+		});
+
+		expect(() => Parent()).toThrow("parent setup failed");
+		expect(cleanup).toHaveBeenCalledTimes(1);
+	});
+
 	it("disposes parent mount scope when a child mount fails", () => {
 		const events: string[] = [];
 		let shouldThrow = true;
